@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A tiny local model that names your chats</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1c1b19; --mute: #6b6760; --line: #e6e3dc;
+    --accent: #2f6f5e; --accent-soft: #e3efe9; --warn: #9a5b13; --bar: #d9d5cc;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141413; --card: #1d1c1a; --ink: #ecebe7; --mute: #a19d95; --line: #2e2c29;
+            --accent: #7cc4ad; --accent-soft: #20302b; --warn: #e0a560; --bar: #3a3834; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 20px 48px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 28px; }
+  .eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 6px 0 8px; letter-spacing: -.01em; }
+  h2 { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); margin: 32px 0 12px; font-weight: 600; }
+  p { margin: 0 0 10px; }
+  .lede { color: var(--mute); font-size: 16px; max-width: 62ch; }
+  .demo { margin-top: 20px; border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 14px; border-radius: 3px; }
+  .demo .in { color: var(--mute); font-size: 13px; }
+  .demo .out { font-weight: 600; font-size: 17px; margin-top: 4px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid var(--line); border-radius: 4px; margin-top: 24px; }
+  .stat { padding: 14px 16px; border-left: 1px solid var(--line); }
+  .stat:first-child { border-left: 0; }
+  .stat b { display: block; font-size: 24px; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--mute); font-size: 12.5px; }
+  ol.steps { margin: 0; padding-left: 20px; }
+  ol.steps li { margin-bottom: 8px; }
+  .bars { display: grid; gap: 8px; }
+  .bar { display: grid; grid-template-columns: 170px 1fr 48px; align-items: center; gap: 10px; font-size: 13.5px; }
+  .track { height: 10px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .fill { height: 100%; background: var(--bar); }
+  .fill.me { background: var(--accent); }
+  .bar .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .note { color: var(--mute); font-size: 12.5px; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mute); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  td.in { color: var(--mute); width: 46%; }
+  td.me { font-weight: 600; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tabs button { font: inherit; font-size: 13px; padding: 8px 14px; min-height: 36px; border: 1px solid var(--line);
+                 background: transparent; color: var(--ink); border-radius: 4px; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .panel[hidden] { display: none; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .mini { font-size: 13.5px; }
+  .mini dt { color: var(--mute); font-size: 12px; }
+  .mini dd { margin: 0 0 8px; }
+  footer { color: var(--mute); font-size: 12px; margin-top: 24px; }
+  @media (max-width: 640px) {
+    main { padding: 16px 10px 32px; }
+    .card { padding: 18px; }
+    h1 { font-size: 23px; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat:nth-child(3) { border-left: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .bar { grid-template-columns: 110px 1fr 40px; }
+    .two { grid-template-columns: 1fr; gap: 0; }
+    thead { display: none; }
+    tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    td { display: block; border: 0; padding: 2px 0; width: auto !important; }
+    td.in { font-size: 12.5px; margin-bottom: 4px; }
+    td[data-l]::before { content: attr(data-l); color: var(--mute); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; font-weight: 400; }
+  }
+</style>
+</head>
+<body>
+<main>
+<article class="card">
+  <div class="eyebrow">NOTREcode · side project</div>
+  <h1>A tiny model that names your chats, on your own computer</h1>
+  <p class="lede">Every new chat with a coding agent needs a short title. Instead of asking a big cloud model each time,
+  we taught a small open model to do just that one job. It runs offline on a laptop, in English, French and more.</p>
+
+  <div class="demo">
+    <div class="in">“our pipeline started spitting this out: warn: runtime node16 is deprecated, removal 2026-09-01 | warn: 14 workflows s…”</div>
+    <div class="out">→ Migrate checkout workflows without freezing merges</div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>256 MB</b><span>model file, 8-bit</span></div>
+    <div class="stat"><b>0.18 s</b><span>per title, 4 CPU cores</span></div>
+    <div class="stat"><b>6.0 / 10</b><span>blind-judged title quality</span></div>
+    <div class="stat"><b>75 %</b><span>of a big agent's score</span></div>
+  </div>
+
+  <h2>What we did</h2>
+  <ol class="steps">
+    <li><b>Set the bar first.</b> A fixed set of invented chats the model never sees in training, and a blind judge model that scores every title from 0 to 10 without knowing who wrote it.</li>
+    <li><b>Tried from scratch, then stopped.</b> Tiny models written from zero (4 M to 19 M weights) scored at most 5.6 where the approach below got 6.4 from the same judge: they don't know enough language.</li>
+    <li><b>Started from a model that already reads.</b> We fine-tuned Google's open <i>flan-t5-base</i> (250 M weights, Apache-2.0) on titles written by a much larger model, keeping only the titles it was surest of.</li>
+    <li><b>Added a picker.</b> The model writes 4 candidate titles; a few plain checks (right language, no broken letters, no repeated words, ≤ 60 characters) pick the best one.</li>
+    <li><b>Shrank it for real use.</b> Exported to ONNX and stored the weights in 8 bits. The usual 8-bit trick quietly ruined the titles; 8 bits on the weights only kept them.</li>
+  </ol>
+
+  <h2>How it works</h2>
+  <div class="two">
+    <ol class="steps">
+      <li>Take the first message of the chat (head and tail if it is long).</li>
+      <li>The encoder reads it; the decoder writes a title word piece by word piece, keeping the 4 best drafts (beam search).</li>
+      <li>The picker rejects drafts that fail a check and keeps the highest-scoring one that passes.</li>
+      <li>Nothing leaves the machine. Off by default; you turn it on and point it at the model folder.</li>
+    </ol>
+    <dl class="mini">
+      <dt>Base model</dt><dd>flan-t5-base, 250 M weights, encoder–decoder</dd>
+      <dt>Runtime</dt><dd>ONNX Runtime, CPU only, no graphics card needed</dd>
+      <dt>File</dt><dd>256 MB (about 190 MB zipped); full precision is 990 MB</dd>
+      <dt>Speed (Apple M1 Pro)</dt><dd>0.38 s per title on 1 core, 0.18 s on 4</dd>
+      <dt>Training</dt><dd>about 25 minutes on one consumer graphics card per run</dd>
+    </dl>
+  </div>
+
+  <h2>How good is it</h2>
+  <div class="bars" role="img" aria-label="Blind judge scores out of 10">
+    <div class="bar"><span>Big agent model</span><div class="track"><div class="fill" style="width:79.7%"></div></div><span class="v">7.97</span></div>
+    <div class="bar"><span><b>This model</b></span><div class="track"><div class="fill me" style="width:60.1%"></div></div><span class="v"><b>6.01</b></span></div>
+    <div class="bar"><span>Same, no picker</span><div class="track"><div class="fill" style="width:56.2%"></div></div><span class="v">5.62</span></div>
+  </div>
+  <p class="note">Blind judge (Claude Haiku), 175 invented test chats never used in training, scores out of 10. 10 % of our titles score 3 or less; 69 % score 6 or more.</p>
+
+  <h2>Examples (random, not cherry-picked)</h2>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" aria-controls="en" id="t-en">English</button>
+    <button role="tab" aria-selected="false" aria-controls="fr" id="t-fr">Français</button>
+  </div>
+  <div class="panel" id="en" role="tabpanel" aria-labelledby="t-en">
+    <table>
+      <thead><tr><th>Start of the chat</th><th>This model</th><th>Big agent</th></tr></thead>
+      <tbody>
+        <tr><td class="in">Helper brief, cancelling a running assistant turn. Current behaviour: pressing stop closes the stream on the client, …</td><td class="me" data-l="model">Cancelling a running assistant turn</td><td data-l="agent">Add real server-side cancel for assistant turns</td></tr>
+        <tr><td class="in">Warehouse reporting, folder data/join. Task: reconcile the order export from the shop with the shipment export from t…</td><td class="me" data-l="model">Reconcile shop and carrier order exports</td><td data-l="agent">Reconcile shop orders with carrier shipments</td></tr>
+        <tr><td class="in">Explanations for parents, folder edu/parents. A parent wrote that she cannot help her child with the maths homework b…</td><td class="me" data-l="model">Explaining the subtraction method to a parent</td><td data-l="agent">Write parent guides to maths methods</td></tr>
+        <tr><td class="in">our saas spend is 340k a year and half of it went through somebody's personal credit card. i want an audit: what we p…</td><td class="me" data-l="model">Audit of saas spending and unused contracts</td><td data-l="agent">Audit SaaS spend, owners and unused tools</td></tr>
+        <tr><td class="in">our pipeline started spitting this out: warn: runtime node16 is deprecated, removal 2026-09-01 | warn: 14 workflows s…</td><td class="me" data-l="model">Migrate checkout workflows without freezing merges</td><td data-l="agent">Plan node16 CI migration without merge freeze</td></tr>
+        <tr><td class="in">Cleanup scripts in this repository use find with long argument lists, unreadable after a while. Your task: rewrite sc…</td><td class="me" data-l="model">Rewrite clean-logs.sh with zsh glob qualifiers</td><td data-l="agent">Rewrite clean-logs.sh with zsh glob qualifiers</td></tr>
+        <tr><td class="in">tsc fails to emit declarations for a class with a private field used in a public signature. it works locally with inc…</td><td class="me" data-l="model">Tsc fails to emit declarations with a private field</td><td data-l="agent">tsc declaration emit fails on private field in CI</td></tr>
+        <tr><td class="in">Objective: understand a dependency that keeps disappearing. Situation: a package is imported only inside a file with …</td><td class="me" data-l="model">Build tag drops a package from the manifest</td><td data-l="agent">Stop go mod tidy dropping build-tagged dependency</td></tr>
+        <tr><td class="in">Quick review job. The bot opened a minor bump of a parsing library, and the changelog mentions a change in how empty …</td><td class="me" data-l="model">Check whether the parsing library bump can reach empty input</td><td data-l="agent">Review parser bump for empty input handling</td></tr>
+        <tr><td class="in">Design task, no production deploy. Two modules import each other through a file that mixes data shape and I/O. Task: …</td><td class="me" data-l="model">Two modules import each other through a file</td><td data-l="agent">Break circular import with a storage interface</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="panel" id="fr" role="tabpanel" aria-labelledby="t-fr" hidden>
+    <table>
+      <thead><tr><th>Début de la conversation</th><th>Ce modèle</th><th>Grand agent</th></tr></thead>
+      <tbody>
+        <tr><td class="in">Les sessions expirées ne sont jamais supprimées et la table fait 40Go pour 200 utilisateurs actifs. Fichier : deploy/…</td><td class="me" data-l="modèle">Purger les sessions expirées et réduire la table</td><td data-l="agent">Purger les sessions expirées par lots</td></tr>
+        <tr><td class="in">Quand une personne refuse un outil, l assistant le redemande trois messages plus tard. Règles : services/assistant, b…</td><td class="me" data-l="modèle">Lister les refuss par fil d'outil</td><td data-l="agent">Mémoriser les refus d'outils par fil</td></tr>
+        <tr><td class="in">Un agent qui délègue, voilà le sujet. Contexte : notre agent principal garde tout dans un seul fil et sature vers 40 …</td><td class="me" data-l="modèle">Agent principal qui sature vers 40 étapes</td><td data-l="agent">Ajouter des sous-tâches déléguées à l'agent</td></tr>
+        <tr><td class="in">Tu prends la diffusion de nos videos de cours. Dossier: delivery/ladder. Branche: ladder-540. Objectif: une echelle d…</td><td class="me" data-l="modèle">Choisir une echelle de qualites et un palier bas</td><td data-l="agent">Échelle de qualités vidéo pour les cours</td></tr>
+        <tr><td class="in">salut, on a besoin d'un audit accessibilité sur le site vitrine (wcag 2.2 AA). t'as moyen de me sortir la liste des p…</td><td class="me" data-l="modèle">Audit accessibilité sur le site vitrine</td><td data-l="agent">Audit accessibilité WCAG 2.2 AA du site vitrine</td></tr>
+        <tr><td class="in">Formation croisée pour supprimer les dépendances à une seule personne : liste les domaines où une absence bloque tout…</td><td class="me" data-l="modèle">Formule croisée pour supprimer les dépendances</td><td data-l="agent">Plan de formation croisée par binômes</td></tr>
+        <tr><td class="in">Mise à jour des politiques RH et du règlement intérieur : ce qui est périmé, ce qui n'a jamais existé, ce qui contred…</td><td class="me" data-l="modèle">Mise à jour des politiques RH et du règlement</td><td data-l="agent">Mise à jour des politiques RH et du règlement</td></tr>
+        <tr><td class="in">Réponse aux appels d'offres publics, réutilisable : qui décide de répondre, combien de temps ça prend vraiment, quels…</td><td class="me" data-l="modèle">Réponse aux appels d'offres publics</td><td data-l="agent">Processus de réponse aux appels d'offres publics</td></tr>
+        <tr><td class="in">Continuité de la clôture annuelle des comptes : les dépendances entre équipes, ce qui bloque si une facture fournisse…</td><td class="me" data-l="modèle">Continuité de la clôture annuelle des comptes</td><td data-l="agent">Continuité de la clôture annuelle des comptes</td></tr>
+        <tr><td class="in">on a deux validateurs d'adresse, un côté formulaire et un côté import, avec des règles légèrement différentes. lequel…</td><td class="me" data-l="modèle">Choisir entre validateurs d'adresse et import</td><td data-l="agent">Fusionner deux validateurs d'adresse sans régression</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">All chats above are invented test messages. Where it still slips: it sometimes names the symptom instead of the ask, and now and then mangles a word (“refuss”, “Formule” for “Formation”).</p>
+
+  <footer>Measured on an Apple M1 Pro laptop, CPU only. Base model © Google, Apache-2.0. Part of NOTREcode, a plugin-first coding harness.</footer>
+</article>
+</main>
+<script>
+  for (const b of document.querySelectorAll('[role=tab]')) b.addEventListener('click', () => {
+    for (const o of document.querySelectorAll('[role=tab]')) {
+      const on = o === b; o.setAttribute('aria-selected', on);
+      document.getElementById(o.getAttribute('aria-controls')).hidden = !on;
+    }
+  });
+</script>
+</body>
+</html>

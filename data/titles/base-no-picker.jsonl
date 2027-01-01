@@ -1,0 +1,175 @@
+{"id": "B-3", "title": "CI red on main and flaky retry still in there"}
+{"id": "B-25", "title": "Verificare il minimo del README e l'output incollato"}
+{"id": "B-32", "title": "SQLite database locked when importer and API run at the same"}
+{"id": "B-33", "title": "Make Postgres 14 and 16 support test matrix"}
+{"id": "B-50", "title": "Release mit Flag und Smoke-Test ausrollbar"}
+{"id": "B-67", "title": "Disque postgres à 96% et reste 3 jours"}
+{"id": "B-76", "title": "Check whether a migration is safe"}
+{"id": "B-80", "title": "Queue that blocks what is blocking what"}
+{"id": "B-86", "title": "Verify monthly backups are readable"}
+{"id": "B-91", "title": "latest order per customer without a correlated subquery"}
+{"id": "B-97", "title": "Tester une migration destructive sans risque de production"}
+{"id": "B-100", "title": "Dubbele orders binnen en transactie opnieuw timeout"}
+{"id": "B-105", "title": "Load average 40 but CPU idle at 80%"}
+{"id": "B-107", "title": "Nightly Celery backlog drains by 8"}
+{"id": "B-123", "title": "Datenbank läuft io nach neustart"}
+{"id": "B-131", "title": "Quadlet compose units for the app host"}
+{"id": "B-137", "title": "Reconcile payments against the provider statement"}
+{"id": "B-145", "title": "Purger les sessions expirées sans supprimer"}
+{"id": "B-148", "title": "Base de dados n ⁇ o abriu depois de faltar a lu"}
+{"id": "B-149", "title": "Runbook voor een corrupte index op de grootste tabel"}
+{"id": "B-177", "title": "Updated column rewrites a lot of data"}
+{"id": "B-185", "title": "Ssl api p99 slows down the database connection"}
+{"id": "B-200", "title": "Timeout naar de database op de timeout"}
+{"id": "B-202", "title": "Automate the next month's partition"}
+{"id": "B-209", "title": "Measure why the nightly import slows the site"}
+{"id": "B-210", "title": "Read-only review of a new backend dev"}
+{"id": "B-228", "title": "Autovacuum fails with one slot inactive"}
+{"id": "B-229", "title": "Purge soft deleted rows and fix list query"}
+{"id": "B-236", "title": "Which queries reach the replica and which hit the primary"}
+{"id": "B-237", "title": "Add CI dependency and container audit"}
+{"id": "B-244", "title": "Recherche qui met huit secondes avec LIKE %terme%"}
+{"id": "B-259", "title": "Reconnecting every app in a tight loop"}
+{"id": "B-267", "title": "Vérifier les étapes du déploiement"}
+{"id": "B-282", "title": "Snapshot a fully migrated and seeded database"}
+{"id": "B-283", "title": "EXPLAIN for a query with parameters"}
+{"id": "B-295", "title": "Réplication logique s'arrête sur une table sans clé"}
+{"id": "B-297", "title": "Invalider le cache des prix périmés"}
+{"id": "c-001", "title": "Exclude build folder from global search"}
+{"id": "c-002", "title": "Ajouter --dry-run aux scripts de déploiement"}
+{"id": "c-010", "title": "Script gira su file con spazi nel nome"}
+{"id": "c-020", "title": "Review release.sh for duplicate artifacts"}
+{"id": "c-031", "title": "Découper un gros CSV en parallèle"}
+{"id": "c-035", "title": "Set -euo fails in CI after adding set -euo"}
+{"id": "c-037", "title": "Clean up logs with zsh glob qualifiers"}
+{"id": "c-038", "title": "prompt verschiebt nach jedem Befehl"}
+{"id": "c-045", "title": "Inotify limits on the dev server"}
+{"id": "c-061", "title": "Class fields look differently after switching to esbuild"}
+{"id": "c-064", "title": "Compiler asks for an anonymous cache lifetime"}
+{"id": "c-072", "title": "Tsc fails to emit declarations with a private field"}
+{"id": "c-082", "title": "Subtests parallel draaien met t.Parallel"}
+{"id": "c-083", "title": "Tests ohne Integrationstests filteren"}
+{"id": "c-101", "title": "Which lockfile wins in CI"}
+{"id": "c-102", "title": "Why a package disappears after mod tidy"}
+{"id": "c-112", "title": "Qué criterio usar para guardar versiones exactas"}
+{"id": "c-115", "title": "Ajouter une dépendance au bon endroit"}
+{"id": "c-119", "title": "Extension slows down startup on commands and file types"}
+{"id": "c-120", "title": "Identifier le bon point d'accroche du plugin"}
+{"id": "c-122", "title": "Vite plugin that exposes build information and resolves in d"}
+{"id": "c-125", "title": "Postcss plugin that expands a custom at-rule"}
+{"id": "c-132", "title": "Valider la config avec un schéma et message d'erreur"}
+{"id": "c-147", "title": "Check whether the parsing library bump can reach empty input"}
+{"id": "c-153", "title": "Two modules import data shape and I/O"}
+{"id": "c-167", "title": "Cache object is shared by everything that imports it"}
+{"id": "c-169", "title": "Quoi faire des validateurs d'adresse"}
+{"id": "c-176", "title": "Editor definition does nothing when it crosses into a siblin"}
+{"id": "c-188", "title": "Compatibility review of the required option diff"}
+{"id": "c-203", "title": "Host blocks with the right key"}
+{"id": "c-210", "title": "Commande introuvable dans un script lancé"}
+{"id": "c-213", "title": "Make the binary track the untracked input"}
+{"id": "c-220", "title": "Rewrite the first pull request's mechanical review"}
+{"id": "c-258", "title": "Snapshot the help text with a removed flag"}
+{"id": "c-294", "title": "Tests import from source folder through alias"}
+{"id": "D-13", "title": "Fix red build on main"}
+{"id": "D-19", "title": "Weekly digest email template with unread messages"}
+{"id": "D-21", "title": "Cancel a running assistant turn"}
+{"id": "D-25", "title": "List of settings devices and revoke token"}
+{"id": "D-28", "title": "Search ignores accents in resume"}
+{"id": "D-44", "title": "Proposer trois créneaux libres pour un rendez-vous"}
+{"id": "D-47", "title": "Agent qui délègue et sature vers 40 étapes"}
+{"id": "D-60", "title": "Sending messages offline stays on sending"}
+{"id": "D-73", "title": "Nightly jobs start at 00:00"}
+{"id": "D-75", "title": "Concurrency control for eight workers per process"}
+{"id": "D-87", "title": "Notification banner hangs on top of input bar"}
+{"id": "D-91", "title": "Empty chat list after reinstall"}
+{"id": "D-94", "title": "Handoff to a human after three attempts"}
+{"id": "D-95", "title": "Reprendre une synchronisation interrompue"}
+{"id": "D-97", "title": "Click that opens a file at its quoted line"}
+{"id": "D-119", "title": "Zoekveld helemaal niet in de trein zonder netwerk"}
+{"id": "D-121", "title": "Prompt versioning and quiet A/B"}
+{"id": "D-123", "title": "Message stamps drift between devices"}
+{"id": "D-125", "title": "Rédiger les refuss par fil"}
+{"id": "D-127", "title": "Bouton réponse disparu sur mobile"}
+{"id": "D-143", "title": "Tool call timeouts and a budget"}
+{"id": "D-147", "title": "Choisir le synchro des conversations choisis"}
+{"id": "D-154", "title": "Search returns results from a different workspace"}
+{"id": "D-170", "title": "Garder-fou .env dans le fichier .env"}
+{"id": "D-181", "title": "Permiso dos veces para el mismo comando"}
+{"id": "D-189", "title": "Route messages by conversation id per conversation"}
+{"id": "D-213", "title": "Image uploads twice and thumbnail shows broken"}
+{"id": "D-214", "title": "Export jobs must survive a broker restart"}
+{"id": "D-221", "title": "Rejouer un lot de jobs depuis un fichier"}
+{"id": "D-227", "title": "Brouillon de message vocal perdu"}
+{"id": "D-252", "title": "Panneau des messages épinglés vide"}
+{"id": "D-253", "title": "Assistant streams ending with 499"}
+{"id": "D-262", "title": "Notification for a channel I left two months ago"}
+{"id": "D-263", "title": "Tool that fails must say what failed"}
+{"id": "D-270", "title": "Stop non-transactional mail from unsubscribing"}
+{"id": "D-273", "title": "Purge and purge the dead letter database"}
+{"id": "D-296", "title": "Respect DND for meeting notifications"}
+{"id": "E-11", "title": "Same seed gives a different order after restart"}
+{"id": "E-32", "title": "Thumbnails per minute from a two hour lecture"}
+{"id": "E-39", "title": "Corriger le curseur jaune et le clic"}
+{"id": "E-40", "title": "Add word level timing to karaoke lyrics"}
+{"id": "E-48", "title": "Offline map cache grows to 9GB"}
+{"id": "E-53", "title": "Drop the gpx traces while standing still"}
+{"id": "E-63", "title": "Precompute postcode travel time per shop"}
+{"id": "E-79", "title": "Barometer altitude is plus or minus 8 m"}
+{"id": "E-82", "title": "One column per month in an export"}
+{"id": "E-84", "title": "Courbe de survie des abonnes apres 1 et 3 mois"}
+{"id": "E-97", "title": "Week number wrong with calendar on office wall"}
+{"id": "E-110", "title": "Workbook freezes on every save"}
+{"id": "E-116", "title": "Error bars with 95 percent intervals"}
+{"id": "E-117", "title": "Simulator crashes when halving the time step"}
+{"id": "E-120", "title": "Equivalence point should be where the slope is steepest"}
+{"id": "E-122", "title": "Isotope peaks not matching the mass I compute by hand"}
+{"id": "E-123", "title": "Lay out a 96 well plate from samples"}
+{"id": "E-170", "title": "Analyse of drum fills as a tempo change"}
+{"id": "E-172", "title": "Choisir une echelle de qualites et un palier bas"}
+{"id": "E-184", "title": "Silence slider jumps and mute remembers zero"}
+{"id": "E-189", "title": "Split a 75 minute lecture into chapters"}
+{"id": "E-195", "title": "Map grey and saved tracks stop recording"}
+{"id": "E-205", "title": "Apercu de la zone par mail à chaque client"}
+{"id": "E-207", "title": "Printing a walking map on A4 is unreadable"}
+{"id": "E-223", "title": "Doubled day counts in the daily totals"}
+{"id": "E-226", "title": "Reconcile order and carrier exports"}
+{"id": "E-231", "title": "Trouver les doublons de factures"}
+{"id": "E-243", "title": "Double edits on the budget sheet"}
+{"id": "E-260", "title": "Script to merge colonies and count labels"}
+{"id": "E-279", "title": "One day late is zero but still marked as received"}
+{"id": "E-295", "title": "Interactive timeline exercise for one period"}
+{"id": "E-297", "title": "Explaining the maths method change to a different way"}
+{"id": "F-1", "title": "Compare Postgres and Clickhouse for analytics dashboards"}
+{"id": "F-2", "title": "Audit accessibilité sur le site vitrine"}
+{"id": "F-5", "title": "Kaltstart-Zeit für Report-Generators prüfen"}
+{"id": "F-7", "title": "Plan de migration Postgres 14 vers 16"}
+{"id": "F-16", "title": "Plano para trocar DNS dos dominios sem derrubar e-mail"}
+{"id": "F-24", "title": "Migrate checkout workflows without freezing merges"}
+{"id": "F-30", "title": "Draft answers for the security questionnaire"}
+{"id": "F-41", "title": "Revis ⁇ o de segurança do webhook de pagamentos"}
+{"id": "F-49", "title": "Who says what on the status page"}
+{"id": "F-66", "title": "Why data should stay in the country"}
+{"id": "F-78", "title": "Revue des accès aux données clients"}
+{"id": "F-96", "title": "Triage the pen test findings before launch"}
+{"id": "F-109", "title": "Compare two pricing rivals for the discussion"}
+{"id": "F-125", "title": "Audit de la doc avant reprise"}
+{"id": "F-126", "title": "What happens to a ticket in the first ten minutes"}
+{"id": "F-127", "title": "Retention schedule for the February review"}
+{"id": "F-137", "title": "Rever plano de continuidade com calma"}
+{"id": "F-145", "title": "Who owns deletion requests"}
+{"id": "F-150", "title": "Flag the parts of the data processing agreement"}
+{"id": "F-169", "title": "Document de facturation des dépassements"}
+{"id": "F-178", "title": "Audit of saas spending and subscriptions"}
+{"id": "F-217", "title": "Préparer un audit externe en trois semaines"}
+{"id": "F-237", "title": "Yearly pricing review as a process"}
+{"id": "F-242", "title": "Plan de reprise de la facturation après une panne"}
+{"id": "F-244", "title": "Transition vers un nouveau prestataire de paie"}
+{"id": "F-261", "title": "Playbook for an outage in a partner integration"}
+{"id": "F-262", "title": "Audit the help centre for dead ends"}
+{"id": "F-268", "title": "État des lieux honnête sans cramer personne"}
+{"id": "F-269", "title": "Réduction des réunions récurrentes"}
+{"id": "F-275", "title": "Formulaire croisée pour supprimer les dépendances"}
+{"id": "F-289", "title": "Transition from on-call to follow-the-sun"}
+{"id": "F-295", "title": "Mise à jour des politiques RH et du règlement"}
+{"id": "F-297", "title": "Réponse aux appels d'offres publics"}
+{"id": "F-299", "title": "Finir la clôture annuelle des comptes"}

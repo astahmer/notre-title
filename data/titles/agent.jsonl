@@ -1,0 +1,175 @@
+{"id": "B-3", "title": "Fix e2e CI Postgres connection refused on main"}
+{"id": "B-25", "title": "Monitoraggio rete con exporter, Grafana e avvisi"}
+{"id": "B-32", "title": "SQLite database is locked with WAL and threads"}
+{"id": "B-33", "title": "Test Postgres 14 and 16 in CI matrix"}
+{"id": "B-50", "title": "Deployment-Pipeline mit Canary, Smoke-Test und Rollback"}
+{"id": "B-67", "title": "Libérer le disque Postgres plein à 96 % sans risque"}
+{"id": "B-76", "title": "Add migration lint check for unsafe PRs"}
+{"id": "B-80", "title": "Write query showing Postgres blocking chains"}
+{"id": "B-86", "title": "Automate monthly backup verification"}
+{"id": "B-91", "title": "Fast latest order per customer query"}
+{"id": "B-97", "title": "Tester une migration destructive sans risquer la prod"}
+{"id": "B-100", "title": "Dubbele orders verklaren en voorkomen"}
+{"id": "B-105", "title": "Confirm disk bottleneck behind high iowait"}
+{"id": "B-107", "title": "Choose an alert metric for nightly Celery backlog"}
+{"id": "B-123", "title": "Hohe Datenbank-IO nach Neustart untersuchen"}
+{"id": "B-131", "title": "Replace compose with quadlet units on app host"}
+{"id": "B-137", "title": "Reconcile payments against provider statement"}
+{"id": "B-145", "title": "Purger les sessions expirées par lots"}
+{"id": "B-148", "title": "Base de dados presa em recovery após falha de luz"}
+{"id": "B-149", "title": "Runbook schrijven voor corrupte index"}
+{"id": "B-177", "title": "Low HOT updates, indexes and fillfactor"}
+{"id": "B-185", "title": "API p99 jump after enabling database SSL"}
+{"id": "B-200", "title": "API-timeouts naar rustige database onderzoeken"}
+{"id": "B-202", "title": "Automate monthly partition creation and alerting"}
+{"id": "B-209", "title": "Measure whether nightly import slows the site"}
+{"id": "B-210", "title": "Write database onboarding page for backend devs"}
+{"id": "B-228", "title": "Inactive replication slot blocking autovacuum"}
+{"id": "B-229", "title": "Purge soft-deleted rows and add constraint"}
+{"id": "B-236", "title": "See which queries hit replica or primary"}
+{"id": "B-237", "title": "Add dependency and container audit to CI"}
+{"id": "B-244", "title": "Remplacer un LIKE lent sur cinq colonnes"}
+{"id": "B-259", "title": "Add reconnect backoff to stop DB connection storms"}
+{"id": "B-267", "title": "Mesurer la durée des étapes du déploiement"}
+{"id": "B-282", "title": "Speed up DB tests with golden snapshot template"}
+{"id": "B-283", "title": "EXPLAIN a parameterized query without running it"}
+{"id": "B-295", "title": "Réplication logique d'une table sans clé primaire"}
+{"id": "B-297", "title": "Invalider le cache des prix entre plusieurs instances"}
+{"id": "c-001", "title": "Exclude build folder globally in ripgrep config"}
+{"id": "c-002", "title": "Ajouter une option --dry-run à deploy.sh"}
+{"id": "c-010", "title": "Differenza tra find -exec rm e xargs -0 rm"}
+{"id": "c-020", "title": "Review release.sh ordered by risk"}
+{"id": "c-031", "title": "Découper un CSV et le traiter avec GNU parallel"}
+{"id": "c-035", "title": "Understand set -e in functions and report failures"}
+{"id": "c-037", "title": "Rewrite clean-logs.sh with zsh glob qualifiers"}
+{"id": "c-038", "title": "Verschobenen Prompt durch PS1-Klammern beheben"}
+{"id": "c-045", "title": "Diagnose inotify limits behind ENOSPC dev server crash"}
+{"id": "c-061", "title": "Restore old class field output in esbuild"}
+{"id": "c-064", "title": "Understand Rust E0597 lifetime error on cache"}
+{"id": "c-072", "title": "tsc declaration emit fails on private field in CI"}
+{"id": "c-082", "title": "Gedeelde lusvariabele bij parallelle Go-subtests"}
+{"id": "c-083", "title": "Mit nextest nur Tests eines Moduls filtern"}
+{"id": "c-101", "title": "Resolve conflicting bun and CI lockfiles"}
+{"id": "c-102", "title": "Stop go mod tidy dropping build-tagged dependency"}
+{"id": "c-112", "title": "Criterio para versiones exactas o con rango"}
+{"id": "c-115", "title": "Ajouter une dépendance au bon paquet du monorepo"}
+{"id": "c-119", "title": "Replace editor extension startup activation"}
+{"id": "c-120", "title": "Corriger l'ordre du plugin pour des builds identiques"}
+{"id": "c-122", "title": "Vite virtual module plugin for build info"}
+{"id": "c-125", "title": "Write PostCSS plugin to expand custom at-rule"}
+{"id": "c-132", "title": "Valider la config du plugin avec un schéma"}
+{"id": "c-147", "title": "Review parser bump for empty input handling"}
+{"id": "c-153", "title": "Break circular import with a storage interface"}
+{"id": "c-167", "title": "Replace shared module cache in deep call chain"}
+{"id": "c-169", "title": "Fusionner deux validateurs d'adresse sans régression"}
+{"id": "c-176", "title": "Fix go to definition across monorepo packages"}
+{"id": "c-188", "title": "Review breaking changes in option and field rename"}
+{"id": "c-203", "title": "SSH config host blocks with the right keys"}
+{"id": "c-210", "title": "Commande introuvable dans un script de service"}
+{"id": "c-213", "title": "Find untracked build input causing stale binary"}
+{"id": "c-220", "title": "Rewrite PR review to teach a new colleague"}
+{"id": "c-258", "title": "Replace CLI help regexes with full snapshot test"}
+{"id": "c-294", "title": "Make tests catch broken package entry points"}
+{"id": "D-13", "title": "Fix red main build since queue change"}
+{"id": "D-19", "title": "Build weekly digest email template"}
+{"id": "D-21", "title": "Add real server-side cancel for assistant turns"}
+{"id": "D-25", "title": "Add account device list with remote sign-out"}
+{"id": "D-28", "title": "Make search accent-insensitive"}
+{"id": "D-44", "title": "Proposer trois créneaux libres pour un rendez-vous"}
+{"id": "D-47", "title": "Ajouter des sous-tâches déléguées à l'agent"}
+{"id": "D-60", "title": "Offline messages stuck on sending after reconnect"}
+{"id": "D-73", "title": "Spread nightly cron jobs with stable jitter"}
+{"id": "D-75", "title": "Adaptive concurrency for the worker pool"}
+{"id": "D-87", "title": "Android notification banner blocks input bar taps"}
+{"id": "D-91", "title": "Speed up mobile cache rebuild after reinstall"}
+{"id": "D-94", "title": "Add human handoff to the assistant"}
+{"id": "D-95", "title": "Reprendre une synchronisation interrompue"}
+{"id": "D-97", "title": "Show file citations under assistant answers"}
+{"id": "D-119", "title": "Offline zoeken in de lokale berichtencache"}
+{"id": "D-121", "title": "Version system prompts and add quiet A/B test"}
+{"id": "D-123", "title": "Order messages by server time to fix clock skew"}
+{"id": "D-125", "title": "Mémoriser les refus d'outils par fil"}
+{"id": "D-127", "title": "Bouton répondre disparu sur mobile"}
+{"id": "D-143", "title": "Add per-tool timeouts and per-turn budgets"}
+{"id": "D-147", "title": "Selective conversation sync on mobile"}
+{"id": "D-154", "title": "Search leaks results from another workspace"}
+{"id": "D-170", "title": "Garde-fou contre la fuite de secrets par l'assistant"}
+{"id": "D-181", "title": "El asistente pide permiso dos veces"}
+{"id": "D-189", "title": "Guarantee message order per conversation"}
+{"id": "D-213", "title": "Pasted clipboard image uploads twice"}
+{"id": "D-214", "title": "Make export jobs survive broker restarts"}
+{"id": "D-221", "title": "Rejouer un lot de jobs depuis un CSV"}
+{"id": "D-227", "title": "Brouillon vocal perdu lors d'un appel entrant"}
+{"id": "D-252", "title": "Panneau des messages épinglés vide"}
+{"id": "D-253", "title": "Assistant streams end with 499 on thread switch"}
+{"id": "D-262", "title": "Notification from a channel already left"}
+{"id": "D-263", "title": "Report detailed tool errors to the model"}
+{"id": "D-270", "title": "Make email unsubscribe take effect immediately"}
+{"id": "D-273", "title": "Dead letter purge with export first"}
+{"id": "D-296", "title": "Respect system do-not-disturb in chat notifications"}
+{"id": "E-11", "title": "Where to seed RNG for repeatable deck shuffle"}
+{"id": "E-32", "title": "Lecture contact sheet with timestamps"}
+{"id": "E-39", "title": "Surligner curseur et clics en post-traitement"}
+{"id": "E-40", "title": "Free word-level timing for karaoke lyrics"}
+{"id": "E-48", "title": "Limit offline map cache to zoom 10-14"}
+{"id": "E-53", "title": "Remove stationary GPX noise but keep corners"}
+{"id": "E-63", "title": "Store finder by travel time, not radius"}
+{"id": "E-79", "title": "Fix noisy barometric elevation gain"}
+{"id": "E-82", "title": "Script to reshape month columns into rows"}
+{"id": "E-84", "title": "Courbe de survie des abonnés"}
+{"id": "E-97", "title": "Week number off by one in January"}
+{"id": "E-110", "title": "Workbook freezes on save with 60,000 rows"}
+{"id": "E-116", "title": "Convert standard deviation to 95% intervals"}
+{"id": "E-117", "title": "Simulation blows up with smaller time step"}
+{"id": "E-120", "title": "Best fit for titration equivalence point"}
+{"id": "E-122", "title": "Isotope peaks off by one dalton"}
+{"id": "E-123", "title": "Generate a printable 96-well plate layout"}
+{"id": "E-170", "title": "Offline beat detection for rehearsal app"}
+{"id": "E-172", "title": "Échelle de qualités vidéo pour les cours"}
+{"id": "E-184", "title": "Fix volume slider curve and mute restore"}
+{"id": "E-189", "title": "Split lectures into chapters from audio"}
+{"id": "E-195", "title": "Fix hiking app offline maps and track recording"}
+{"id": "E-205", "title": "Générer l'aperçu de carte pour les mails clients"}
+{"id": "E-207", "title": "Readable A4 print map for town leaflet"}
+{"id": "E-223", "title": "Fix event store time zones and clock changes"}
+{"id": "E-226", "title": "Reconcile shop orders with carrier shipments"}
+{"id": "E-231", "title": "Find duplicate invoices with confidence bands"}
+{"id": "E-243", "title": "Prevent lost edits in shared budget sheet"}
+{"id": "E-260", "title": "Count touching colonies on agar plate photos"}
+{"id": "E-279", "title": "Fix late homework penalty calculation"}
+{"id": "E-295", "title": "Build offline history timeline ordering exercise"}
+{"id": "E-297", "title": "Write parent guides to maths methods"}
+{"id": "F-1", "title": "Postgres vs ClickHouse for customer dashboards"}
+{"id": "F-2", "title": "Audit accessibilité WCAG 2.2 AA du site vitrine"}
+{"id": "F-5", "title": "Kaltstart-Zeit des Report-Generators sauber messen"}
+{"id": "F-7", "title": "Plan de migration Postgres 14 vers 16"}
+{"id": "F-16", "title": "Plano de troca de DNS sem derrubar o e-mail"}
+{"id": "F-24", "title": "Plan node16 CI migration without merge freeze"}
+{"id": "F-30", "title": "Draft honest security questionnaire answers"}
+{"id": "F-41", "title": "Revisão de segurança do webhook de pagamentos"}
+{"id": "F-49", "title": "Write status page incident communication rules"}
+{"id": "F-66", "title": "Data residency requirements and blockers"}
+{"id": "F-78", "title": "Revue des accès aux données clients"}
+{"id": "F-96", "title": "Triage pen test findings before launch"}
+{"id": "F-109", "title": "Analyse two rivals' public pricing pages"}
+{"id": "F-125", "title": "Audit de la doc interne avant reprise prestataire"}
+{"id": "F-126", "title": "Study support automations' effect on tickets"}
+{"id": "F-127", "title": "Data retention schedule for compliance review"}
+{"id": "F-137", "title": "Rever plano de continuidade depois do apagão"}
+{"id": "F-145", "title": "Deletion request ownership and repeat requests"}
+{"id": "F-150", "title": "Flag costly clauses in customer DPA"}
+{"id": "F-169", "title": "Clarifier la facturation des dépassements"}
+{"id": "F-178", "title": "Audit SaaS spend, owners and unused tools"}
+{"id": "F-217", "title": "Préparer un audit externe en trois semaines"}
+{"id": "F-237", "title": "Define the annual pricing review process"}
+{"id": "F-242", "title": "Plan de reprise facturation après panne de paiement"}
+{"id": "F-244", "title": "Transition vers un nouveau prestataire de paie"}
+{"id": "F-261", "title": "On-call playbook for partner data outages"}
+{"id": "F-262", "title": "Audit help centre dead ends"}
+{"id": "F-268", "title": "État des lieux honnête d'une équipe reprise"}
+{"id": "F-269", "title": "Réduire le nombre de réunions récurrentes"}
+{"id": "F-275", "title": "Plan de formation croisée par binômes"}
+{"id": "F-289", "title": "Move on-call to a follow-the-sun model"}
+{"id": "F-295", "title": "Mise à jour des politiques RH et du règlement"}
+{"id": "F-297", "title": "Processus de réponse aux appels d'offres publics"}
+{"id": "F-299", "title": "Continuité de la clôture annuelle des comptes"}
