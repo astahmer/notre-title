@@ -1,0 +1,625 @@
+namespace notre_t5.ops
+
+// ---------------------------------------------------------------------------
+// The attention pieces T5 needs that bloodspark has no op for, kept small and
+// self-contained so they can move upstream unchanged.
+//
+//   - scores without the 1/sqrt(d) scale (T5 puts that scale in its weight
+//     initialisation and never rescales the logits),
+//   - an additive bias on the scores (T5's binned relative position bias),
+//   - a key/value pair that comes from another sequence (cross-attention),
+//   - a causal fill that uses the same sentinel PyTorch uses for blocked keys.
+//
+// Stage 1b adds the decoder key/value cache: a step keeps the keys and values
+// of the prefix instead of recomputing them, so self-attention appends one
+// token to `past_k`/`past_v` and reads one row of the position table, and
+// cross-attention reuses keys and values projected once per message.
+//
+// Eval only: no tape, no gradients, f32 only.
+// Shapes: q, k, v are [B, H, Tq|Tk, D]; scores are [B, H, Tq, Tk].
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub struct BiasShapeMismatch {
+    pub scores_rank: u64
+    pub bias_rank: u64
+    pub axis: u64
+    pub scores_dim: u64
+    pub bias_dim: u64
+}
+
+// Handle for "no tensor here". `gen: 0` never matches a live pool entry, the
+// same sentinel bloodspark uses for the bias of a bias-free Linear.
+pub fn absent() -> bloodspark.tensor.Tensor {
+    let layout = bloodspark.layout.Layout {
+        rank: 1,
+        offset: 0,
+        numel: 0,
+        shape: [0; 8],
+        strides: [1, 0, 0, 0, 0, 0, 0, 0],
+        contiguous: true,
+    }
+    bloodspark.tensor.Tensor {
+        id: bloodspark.storage.StorageId { index: 0, gen: 0 },
+        dtype: .F32,
+        layout,
+    }
+}
+
+pub fn is_present(t: bloodspark.tensor.Tensor) -> bool {
+    t.id.gen != 0
+}
+
+// A key/value pair of one layer, `[B, H, T, D]`: what the cross-attention of a
+// layer reads for every step, and what the cache of its self-attention holds.
+pub struct Kv {
+    pub k: bloodspark.tensor.Tensor
+    pub v: bloodspark.tensor.Tensor
+}
+
+// One cached self-attention: the block's output plus the keys and values to
+// carry into the next step (the prefix and the new token, side by side).
+pub struct CachedAttn {
+    pub y: bloodspark.tensor.Tensor
+    pub k: bloodspark.tensor.Tensor
+    pub v: bloodspark.tensor.Tensor
+}
+
+// `[B, H, Tq, D] @ [B, H, D, Tk]` with no rescaling of the result.
+pub fn scores_no_scale(
+    mut pool: bloodspark.storage.StoragePool,
+    q: bloodspark.tensor.Tensor,
+    k: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+} {
+    let rank = q.layout.rank
+    let kt = bloodspark.tensor.tensor_transpose(k, rank - 2, rank - 1)?
+    bloodspark.ops.matmul.tensor_matmul(mut pool, q, kt)?
+}
+
+// `scores + bias`, element for element. The bias is already per head, so an
+// exact shape match is required: a broadcast here would hide a head-count error.
+pub fn add_bias(
+    mut pool: bloodspark.storage.StoragePool,
+    scores: bloodspark.tensor.Tensor,
+    bias: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    BiasShapeMismatch,
+} {
+    if !is_present(bias) {
+        return scores
+    }
+    if scores.layout.rank != bias.layout.rank {
+        fail BiasShapeMismatch {
+            scores_rank: scores.layout.rank,
+            bias_rank: bias.layout.rank,
+            axis: 0,
+            scores_dim: 0,
+            bias_dim: 0,
+        }
+    }
+    let ax: u64 = 0
+    while ax < scores.layout.rank {
+        if scores.layout.shape[ax] != bias.layout.shape[ax] {
+            fail BiasShapeMismatch {
+                scores_rank: scores.layout.rank,
+                bias_rank: bias.layout.rank,
+                axis: ax,
+                scores_dim: scores.layout.shape[ax],
+                bias_dim: bias.layout.shape[ax],
+            }
+        }
+        ax += 1
+    }
+    bloodspark.ops.elemwise.tensor_add(mut pool, scores, bias)?
+}
+
+// Blocked keys get `f32.MIN`, the value PyTorch's T5 mask uses, not -inf:
+// `exp(MIN - max)` is 0 in both, and no row of a causal mask is fully blocked.
+pub fn fill_blocked(
+    mut pool: bloodspark.storage.StoragePool,
+    scores: bloodspark.tensor.Tensor,
+    blocked: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+} {
+    if !is_present(blocked) {
+        return scores
+    }
+    bloodspark.ops.mask.tensor_masked_fill(mut pool, scores, blocked, std.f32.MIN.to_f64())?
+}
+
+pub fn softmax_last(
+    mut pool: bloodspark.storage.StoragePool,
+    x: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.layout.AxisOutOfBounds,
+} {
+    bloodspark.ops.activation.tensor_softmax(mut pool, x, x.layout.rank - 1)?
+}
+
+// scores -> probabilities -> `[B, H, Tq, D]` context.
+pub fn attn_core(
+    mut pool: bloodspark.storage.StoragePool,
+    q: bloodspark.tensor.Tensor,
+    k: bloodspark.tensor.Tensor,
+    v: bloodspark.tensor.Tensor,
+    bias: bloodspark.tensor.Tensor,
+    blocked: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    BiasShapeMismatch,
+} {
+    let s = scores_no_scale(mut pool, q, k)?
+    let s = add_bias(mut pool, s, bias)?
+    let s = fill_blocked(mut pool, s, blocked)?
+    let p = softmax_last(mut pool, s)?
+    bloodspark.ops.matmul.tensor_matmul(mut pool, p, v)?
+}
+
+// `[B, T, E] -> [B, H, T, E/H]`, the helper T5's `_shape` performs.
+pub fn split_heads(
+    mut pool: bloodspark.storage.StoragePool,
+    x: bloodspark.tensor.Tensor,
+    num_heads: u64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.storage.DtypeMismatch,
+} {
+    let b = x.layout.shape[0]
+    let t = x.layout.shape[1]
+    let e = x.layout.shape[2]
+    let r = bloodspark.tensor.tensor_reshape(mut pool, x, [b, t, num_heads, e / num_heads])?
+    bloodspark.tensor.tensor_permute(r, [0, 2, 1, 3])?
+}
+
+// `[B, H, T, D] -> [B, T, E]`, the helper T5's `transpose(1, 2).view(...)` performs.
+pub fn merge_heads(
+    mut pool: bloodspark.storage.StoragePool,
+    x: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.storage.DtypeMismatch,
+} {
+    let b = x.layout.shape[0]
+    let h = x.layout.shape[1]
+    let t = x.layout.shape[2]
+    let d = x.layout.shape[3]
+    let p = bloodspark.tensor.tensor_permute(x, [0, 2, 1, 3])?
+    bloodspark.tensor.tensor_reshape(mut pool, p, [b, t, h * d])?
+}
+
+priv fn project(
+    mut pool: bloodspark.storage.StoragePool,
+    weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+    num_heads: u64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+} {
+    let layer = bloodspark.nn.linear_from_weight(weight)?
+    let y = bloodspark.nn.linear_eval(mut pool, layer, x)?
+    split_heads(mut pool, y, num_heads)?
+}
+
+priv fn out_proj(
+    mut pool: bloodspark.storage.StoragePool,
+    weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+} {
+    let merged = merge_heads(mut pool, x)?
+    let layer = bloodspark.nn.linear_from_weight(weight)?
+    bloodspark.nn.linear_eval(mut pool, layer, merged)?
+}
+
+// Self-attention over `x`: q, k and v all come from `x`.
+pub fn self_attention(
+    mut pool: bloodspark.storage.StoragePool,
+    q_weight: bloodspark.tensor.Tensor,
+    k_weight: bloodspark.tensor.Tensor,
+    v_weight: bloodspark.tensor.Tensor,
+    o_weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+    num_heads: u64,
+    bias: bloodspark.tensor.Tensor,
+    blocked: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    BiasShapeMismatch,
+} {
+    let q = project(mut pool, q_weight, x, num_heads)?
+    let k = project(mut pool, k_weight, x, num_heads)?
+    let v = project(mut pool, v_weight, x, num_heads)?
+    let ctx = attn_core(mut pool, q, k, v, bias, blocked)?
+    out_proj(mut pool, o_weight, ctx)?
+}
+
+// Self-attention of one decoded token per beam, over the prefix held in
+// `past_k`/`past_v` (`[B, H, T, D]`, `T = 0` at the first step). `bias` is the
+// one-row position bias of this step, `[1, H, 1, T + 1]`; the shape check of
+// `add_bias` still applies, so the row is broadcast to the beams first.
+pub fn self_attention_cached(
+    mut pool: bloodspark.storage.StoragePool,
+    q_weight: bloodspark.tensor.Tensor,
+    k_weight: bloodspark.tensor.Tensor,
+    v_weight: bloodspark.tensor.Tensor,
+    o_weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+    past_k: bloodspark.tensor.Tensor,
+    past_v: bloodspark.tensor.Tensor,
+    num_heads: u64,
+    bias: bloodspark.tensor.Tensor,
+) -> CachedAttn fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    BiasShapeMismatch,
+} {
+    let b = x.layout.shape[0]
+    let q = project(mut pool, q_weight, x, num_heads)?
+    let k = project(mut pool, k_weight, x, num_heads)?
+    let v = project(mut pool, v_weight, x, num_heads)?
+    let past = past_k.layout.shape[2]
+    let all_k = if past == 0 {
+        k
+    } else {
+        bloodspark.ops.shape.cat2(mut pool, past_k, k, 2)?
+    }
+    let all_v = if past == 0 {
+        v
+    } else {
+        bloodspark.ops.shape.cat2(mut pool, past_v, v, 2)?
+    }
+    let keys = all_k.layout.shape[2]
+    let h = q.layout.shape[1]
+    let row = bloodspark.tensor.tensor_broadcast_to(bias, [b, h, 1, keys])?
+    let s = scores_no_scale(mut pool, q, all_k)?
+    let s = add_bias(mut pool, s, row)?
+    let p = softmax_last(mut pool, s)?
+    let ctx = bloodspark.ops.matmul.tensor_matmul(mut pool, p, all_v)?
+    let y = out_proj(mut pool, o_weight, ctx)?
+    CachedAttn { y, k: all_k, v: all_v }
+}
+
+// Cross-attention: q comes from `x`, k and v from `kv` (the encoder output).
+// T5 gives this attention no position bias and no scale.
+pub fn cross_attention(
+    mut pool: bloodspark.storage.StoragePool,
+    q_weight: bloodspark.tensor.Tensor,
+    k_weight: bloodspark.tensor.Tensor,
+    v_weight: bloodspark.tensor.Tensor,
+    o_weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+    kv: bloodspark.tensor.Tensor,
+    num_heads: u64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    BiasShapeMismatch,
+} {
+    let q = project(mut pool, q_weight, x, num_heads)?
+    let k = project(mut pool, k_weight, kv, num_heads)?
+    let v = project(mut pool, v_weight, kv, num_heads)?
+    let ctx = attn_core(mut pool, q, k, v, absent(), absent())?
+    out_proj(mut pool, o_weight, ctx)?
+}
+
+// The keys and values of one cross-attention layer, `[1, H, L, D]`: the same for
+// every decoding step, so a step receives them instead of projecting them again.
+pub fn cross_kv(
+    mut pool: bloodspark.storage.StoragePool,
+    k_weight: bloodspark.tensor.Tensor,
+    v_weight: bloodspark.tensor.Tensor,
+    encoder_out: bloodspark.tensor.Tensor,
+    num_heads: u64,
+) -> Kv fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+} {
+    Kv {
+        k: project(mut pool, k_weight, encoder_out, num_heads)?,
+        v: project(mut pool, v_weight, encoder_out, num_heads)?,
+    }
+}
+
+// Cross-attention of one decoded token per beam against keys and values
+// projected once: q still comes from `x`. No bias, no mask, no scale.
+pub fn cross_attention_cached(
+    mut pool: bloodspark.storage.StoragePool,
+    q_weight: bloodspark.tensor.Tensor,
+    o_weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+    k_enc: bloodspark.tensor.Tensor,
+    v_enc: bloodspark.tensor.Tensor,
+    num_heads: u64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    BiasShapeMismatch,
+} {
+    let q = project(mut pool, q_weight, x, num_heads)?
+    let ctx = attn_core(mut pool, q, k_enc, v_enc, absent(), absent())?
+    out_proj(mut pool, o_weight, ctx)?
+}
+
+// One T5 bucket for a key that sits `distance` positions to the right of the
+// query. Mirrors HF `T5Attention._relative_position_bucket`, f32 arithmetic
+// included, because the truncation to an integer must land on the same side.
+pub fn bucket_index(
+    distance: i64,
+    bidirectional: bool,
+    num_buckets: u64,
+    max_distance: u64,
+) -> u64 {
+    let span = if bidirectional { num_buckets / 2 } else { num_buckets }
+    let max_exact = span / 2
+    let offset: u64 = if bidirectional && distance > 0 { span } else { 0 }
+    let magnitude: u64 = if bidirectional {
+        if distance < 0 { (-distance).to_u64() } else { distance.to_u64() }
+    } else if distance < 0 {
+        (-distance).to_u64()
+    } else {
+        0
+    }
+    if magnitude < max_exact {
+        return offset + magnitude
+    }
+    let ratio: f32 = magnitude.to_f32() / max_exact.to_f32()
+    let scale: f32 = std.f64.ln(max_distance.to_f64() / max_exact.to_f64()).to_f32()
+    let scaled: f32 = (std.f32.ln(ratio) / scale) * (span - max_exact).to_f32()
+    let bucket = max_exact + scaled.to_u64()
+    let capped = if bucket < span - 1 { bucket } else { span - 1 }
+    offset + capped
+}
+
+// T5's binned relative position bias as `[1, H, Tq, Tk]`: the bucket index
+// depends only on the offset between a query and a key, so the whole matrix is
+// one table lookup per cell, then a permute from `[Tq, Tk, H]`.
+//
+// `query_offset` is the absolute position of the first query: a cached decoder
+// step asks for its single query at position `T` and gets the row of the full
+// matrix that query would have, because the distance is `key - (offset + i)`.
+pub fn relative_position_bias_at(
+    mut pool: bloodspark.storage.StoragePool,
+    table: bloodspark.tensor.Tensor,
+    query_len: u64,
+    key_len: u64,
+    query_offset: u64,
+    bidirectional: bool,
+    num_buckets: u64,
+    max_distance: u64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+} {
+    let buckets = Vec.with_capacity<u64>(query_len * key_len)
+    let i: u64 = 0
+    while i < query_len {
+        let j: u64 = 0
+        while j < key_len {
+            let at = query_offset + i
+            buckets.push(bucket_index(j.to_i64() - at.to_i64(), bidirectional, num_buckets, max_distance))
+            j += 1
+        }
+        i += 1
+    }
+    let embedding = bloodspark.nn.embedding_from_weight(table)?
+    let values = bloodspark.nn.embedding_eval(
+        mut pool,
+        embedding,
+        [query_len, key_len],
+        buckets.view_of(),
+    )?
+    let heads_first = bloodspark.tensor.tensor_permute(values, [2, 0, 1])?
+    let batched = bloodspark.tensor.tensor_unsqueeze(heads_first, 0)?
+    bloodspark.tensor.tensor_contiguous(mut pool, batched)?
+}
+
+pub fn relative_position_bias(
+    mut pool: bloodspark.storage.StoragePool,
+    table: bloodspark.tensor.Tensor,
+    query_len: u64,
+    key_len: u64,
+    bidirectional: bool,
+    num_buckets: u64,
+    max_distance: u64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.nn.InvalidFeatureDim,
+} {
+    relative_position_bias_at(
+        mut pool,
+        table,
+        query_len,
+        key_len,
+        0,
+        bidirectional,
+        num_buckets,
+        max_distance,
+    )?
+}
+
+// T5's gated feed-forward: `wo(gelu_tanh(wi0 x) * wi1 x)`.
+pub fn gated_gelu_ff(
+    mut pool: bloodspark.storage.StoragePool,
+    wi0: bloodspark.tensor.Tensor,
+    wi1: bloodspark.tensor.Tensor,
+    wo: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+} {
+    let gate = bloodspark.nn.linear_eval(mut pool, bloodspark.nn.linear_from_weight(wi0)?, x)?
+    let gate = bloodspark.ops.activation.tensor_gelu_tanh(mut pool, gate)?
+    let line = bloodspark.nn.linear_eval(mut pool, bloodspark.nn.linear_from_weight(wi1)?, x)?
+    let gated = bloodspark.ops.elemwise.tensor_mul(mut pool, gate, line)?
+    bloodspark.nn.linear_eval(mut pool, bloodspark.nn.linear_from_weight(wo)?, gated)?
+}
+
+priv fn copy_row_f32(mut slab: [f32], src: u64, dst: u64, n: u64) {
+    let i: u64 = 0
+    while i + 8 <= n {
+        let v = std.simd.f32x8.load_slice(slab, src + i)
+        std.simd.f32x8.store_slice(v, mut slab, dst + i)
+        i += 8
+    }
+    while i < n {
+        slab[dst + i] = slab[src + i]
+        i += 1
+    }
+}
+
+// `[B, ...]` reordered along the batch axis: row `i` of the result is row
+// `idx[i]` of `src`. Beam search needs it every step, because beam `b`'s cache
+// becomes the cache of the beam whose token won, so the rows are copied once
+// each into one fresh contiguous tensor.
+pub fn gather_rows(
+    mut pool: bloodspark.storage.StoragePool,
+    src: bloodspark.tensor.Tensor,
+    idx: [u64],
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.layout.ShapeMismatch,
+} {
+    let rows = src.layout.shape[0]
+    if idx.len() != rows {
+        fail bloodspark.layout.ShapeMismatch {
+            expected_numel: rows,
+            got_numel: idx.len(),
+        }
+    }
+    let rank = src.layout.rank
+    let layout = bloodspark.layout.layout_from_shape_arr(rank, src.layout.shape)
+    let span = bloodspark.storage.pool_resolve_f32(pool, src.id)?
+    let dst = bloodspark.storage.pool_alloc_f32(mut pool, layout.numel)
+    let row_len = layout.numel / rows
+    let i: u64 = 0
+    while i < rows {
+        let from = span.base + src.layout.offset + idx[i] * row_len
+        copy_row_f32(mut pool.f32_slab, from, dst.base + i * row_len, row_len)
+        i += 1
+    }
+    bloodspark.tensor.Tensor { id: dst.id, dtype: .F32, layout }
+}
+
+// An empty cache for `batch` beams, `[batch, heads, 0, width]`: the first step
+// has no prefix, so self-attention appends to nothing and reads nothing back.
+pub fn empty_kv(
+    mut pool: bloodspark.storage.StoragePool,
+    batch: u64,
+    heads: u64,
+    width: u64,
+) -> Kv {
+    let shape: [u64; 8] = [0; 8]
+    shape[0] = batch
+    shape[1] = heads
+    shape[2] = 0
+    shape[3] = width
+    let layout = bloodspark.layout.layout_from_shape_arr(4, shape)
+    let k = bloodspark.storage.pool_alloc_f32(mut pool, 0)
+    let v = bloodspark.storage.pool_alloc_f32(mut pool, 0)
+    let also = bloodspark.layout.layout_clone(layout)
+    Kv {
+        k: bloodspark.tensor.Tensor { id: k.id, dtype: .F32, layout },
+        v: bloodspark.tensor.Tensor { id: v.id, dtype: .F32, layout: also },
+    }
+}

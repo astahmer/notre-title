@@ -1,0 +1,256 @@
+namespace notre_t5.beam
+
+// ---------------------------------------------------------------------------
+// The beam search of `plugins/title-local/src/beam.ts`, which `python/notre_title.py`
+// of the notre-title repository runs too, step for step, over the cached decoder:
+//
+//   * 4 beams, each opening on START, scored 0 and -1e9,
+//   * at most 24 steps, each taking the 2 * 4 best (score, word) pairs of the
+//     step, an equal score keeping the lower index first,
+//   * a candidate that ends on EOS is scored as its log probability divided by
+//     len(seq), START counted,
+//   * the search stops once the 4 best finished titles all score at least the
+//     best open one,
+//   * a candidate still open at the end is scored by len(seq) - 1,
+//   * the finished list is sorted best first by a stable sort, and cut to 4.
+//
+// The arithmetic is in f64 from the logits on, like the `Float64Array` of
+// `beam.ts`, so the comparisons of a step see the same numbers.
+// ---------------------------------------------------------------------------
+
+pub const beamCount: u64 = 4
+pub const maxOutputTokens: u64 = 24
+const endToken: u64 = 1
+const startToken: u64 = 0
+
+pub struct Candidate {
+    pub score: f64
+    pub ids: Vec<u64>
+}
+
+// The `count` best (score, flat index) pairs of `scores`, best first. A later
+// index never passes an equal one, so ties keep the lower index first.
+priv fn top_pairs(scores: [f64], count: u64) -> Vec<u64> {
+    let best = Vec.with_capacity<u64>(count)
+    let i: u64 = 0
+    while i < scores.len() {
+        let score = scores[i]
+        let room = best.len() < count
+        if room || score > scores[best[count - 1]] {
+            best.push(i)
+            let cursor = best.len() - 1
+            while cursor > 0 && scores[best[cursor - 1]] < score {
+                best.swap(cursor, cursor - 1)
+                cursor -= 1
+            }
+            if best.len() > count {
+                let _ = best.try_pop()
+            }
+        }
+        i += 1
+    }
+    best
+}
+
+// The `k`-th largest of `values` (1-based), counting equal values separately.
+priv fn nth_largest(values: [f64], k: u64) -> f64 {
+    let i: u64 = 0
+    while i < values.len() {
+        let value = values[i]
+        let greater: u64 = 0
+        let equal: u64 = 0
+        let j: u64 = 0
+        while j < values.len() {
+            if values[j] > value {
+                greater += 1
+            } else if values[j] == value {
+                equal += 1
+            }
+            j += 1
+        }
+        if greater < k && k <= greater + equal {
+            return value
+        }
+        i += 1
+    }
+    0.0
+}
+
+// Up to `beamCount` titles for the message whose encoder output is
+// `encoder_hidden`, best first (length-normalised log probability).
+pub fn candidates(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    cfg: notre_t5.model.Config,
+    encoder_hidden: bloodspark.tensor.Tensor,
+    vocabulary: u64,
+) -> Vec<Candidate> fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    bloodspark.nn.InvalidNormDim,
+    bloodspark.nn.InvalidNormEps,
+    bloodspark.nn.InvalidNormShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.layout.NonContiguousView,
+    notre_t5.ops.BiasShapeMismatch,
+} {
+    let cross = notre_t5.model.cross_cache(mut pool, ckpt, cfg, encoder_hidden)?
+    let open = notre_t5.model.cache_start(mut pool, cfg, beamCount)
+    let sequences = Vec.with_capacity<Vec<u64>>(beamCount)
+    let scores = Vec.with_capacity<f64>(beamCount)
+    let tokens = Vec.with_capacity<u64>(beamCount)
+    let i: u64 = 0
+    while i < beamCount {
+        let opening = Vec.with_capacity<u64>(maxOutputTokens)
+        opening.push(startToken)
+        sequences.push(opening)
+        scores.push(if i == 0 { 0.0 } else { -1e9 })
+        tokens.push(startToken)
+        i += 1
+    }
+    let finished = Vec.with_capacity<Candidate>(beamCount * 8)
+    let step: u64 = 0
+    let stop = false
+    while step < maxOutputTokens && !stop {
+        let result = notre_t5.model.decoder_step(mut pool, ckpt, cfg, cross, open, tokens.view_of())?
+        let logits = bloodspark.tensor.tensor_data_f32(pool, result.logits)?
+        let log_probabilities = Vec.with_capacity<f64>(beamCount * vocabulary)
+        let b: u64 = 0
+        while b < beamCount {
+            let base = b * vocabulary
+            let top = logits[base].to_f64()
+            let w: u64 = 0
+            while w < vocabulary {
+                if logits[base + w].to_f64() > top {
+                    top = logits[base + w].to_f64()
+                }
+                w += 1
+            }
+            let total: f64 = 0.0
+            let d: u64 = 0
+            while d < vocabulary {
+                total = total + std.f64.exp(logits[base + d].to_f64() - top)
+                d += 1
+            }
+            let offset = scores[b] - std.f64.ln(total)
+            let w2: u64 = 0
+            while w2 < vocabulary {
+                log_probabilities.push(logits[base + w2].to_f64() - top + offset)
+                w2 += 1
+            }
+            b += 1
+        }
+        let pairs = top_pairs(log_probabilities.view_of(), 2 * beamCount)
+        let next_beams = Vec.with_capacity<u64>(beamCount)
+        let next_scores = Vec.with_capacity<f64>(beamCount)
+        let next_tokens = Vec.with_capacity<u64>(beamCount)
+        let next_sequences = Vec.with_capacity<Vec<u64>>(beamCount)
+        let p: u64 = 0
+        while p < pairs.len() {
+            let flat = pairs[p]
+            let from = flat / vocabulary
+            let word = flat % vocabulary
+            let score = log_probabilities[flat]
+            let sequence = sequences[from].view_of()
+            if word == endToken {
+                finished.push(Candidate {
+                    score: score / sequence.len().to_f64(),
+                    ids: sequence[1..].to_vec(),
+                })
+            } else {
+                let grown = sequence.to_vec()
+                grown.push(word)
+                next_beams.push(from)
+                next_scores.push(score)
+                next_tokens.push(word)
+                next_sequences.push(grown)
+            }
+            if next_sequences.len() == beamCount {
+                break
+            }
+            p += 1
+        }
+        let best_open = next_scores[0] / next_sequences[0].len().to_f64()
+        if finished.len() >= beamCount {
+            let kept = Vec.with_capacity<f64>(finished.len())
+            let f: u64 = 0
+            while f < finished.len() {
+                kept.push(finished[f].score)
+                f += 1
+            }
+            if nth_largest(kept.view_of(), beamCount) >= best_open {
+                stop = true
+            }
+        }
+        if !stop {
+            let keys = Vec.with_capacity<bloodspark.tensor.Tensor>(cfg.num_layers)
+            let values = Vec.with_capacity<bloodspark.tensor.Tensor>(cfg.num_layers)
+            let l: u64 = 0
+            while l < cfg.num_layers {
+                keys.push(notre_t5.ops.gather_rows(mut pool, result.keys[l], next_beams.view_of())?)
+                values.push(notre_t5.ops.gather_rows(mut pool, result.values[l], next_beams.view_of())?)
+                l += 1
+            }
+            open = notre_t5.model.Cache { keys, values }
+            scores = next_scores
+            sequences = next_sequences
+            tokens = next_tokens
+        }
+        step += 1
+    }
+    if finished.len() < beamCount {
+        let s: u64 = 0
+        while s < beamCount {
+            let sequence = sequences[s].view_of()
+            finished.push(Candidate {
+                score: scores[s] / (sequence.len() - 1).to_f64(),
+                ids: sequence[1..].to_vec(),
+            })
+            s += 1
+        }
+    }
+    sort_candidates(finished)
+}
+
+// A stable sort, best first: equal scores keep the order they finished in, like
+// Python's `list.sort(key=…)` and the `toSorted` of `beam.ts`, then cut to 4.
+priv fn sort_candidates(finished: Vec<Candidate>) -> Vec<Candidate> {
+    let order = Vec.with_capacity<u64>(finished.len())
+    let i: u64 = 0
+    while i < finished.len() {
+        order.push(i)
+        i += 1
+    }
+    // Insertion sort over the indices: a later title never passes an equal one.
+    let a: u64 = 1
+    while a < order.len() {
+        let at = a
+        while at > 0 && finished[order[at]].score > finished[order[at - 1]].score {
+            order.swap(at, at - 1)
+            at -= 1
+        }
+        a += 1
+    }
+    let out = Vec.with_capacity<Candidate>(beamCount)
+    let k: u64 = 0
+    while k < order.len() && k < beamCount {
+        let index = order[k]
+        out.push(Candidate {
+            score: finished[index].score,
+            ids: finished[index].ids.view_of().to_vec(),
+        })
+        k += 1
+    }
+    out
+}

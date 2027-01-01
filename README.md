@@ -42,6 +42,12 @@ python python/notre_title.py path/to/model --file data/test.jsonl > my-titles.js
   which also rounds the activations, changed most titles of this T5 model; weight-only 8-bit kept 17 of 20 the same as
   full precision and runs 2× faster than full precision.
 
+## Also in Blood
+
+[`blood/`](blood/) runs the same model in a program written in Blood, on the bloodspark tensor library: the same
+titles as PyTorch on 20 test messages, nearly 6 times slower than the ONNX build for now (2.18 s against 0.38 s a title). A trial; the ONNX build
+stays the one to use.
+
 ## The test set and the judge
 
 [`data/test.jsonl`](data/test.jsonl) holds 175 invented first messages: about half typed like a person (typos,

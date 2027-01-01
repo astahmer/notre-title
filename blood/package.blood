@@ -1,0 +1,7 @@
+Package {
+    name: "notre_t5"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "bloodspark", source: .Path { path: "./bloodspark" } }
+    ]
+}

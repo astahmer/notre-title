@@ -1,0 +1,486 @@
+namespace notre_t5.model
+
+// ---------------------------------------------------------------------------
+// T5 encoder-decoder forward pass in fp32, eval only, no tape.
+//
+// Layer order follows HF `modeling_t5.py`:
+//   block i, encoder:  x = x + self_attn(rmsnorm(x));  x = x + ff(rmsnorm(x))
+//   block i, decoder:  x = x + self_attn(rmsnorm(x))          (causal)
+//                      x = x + cross_attn(rmsnorm(x), encoder output)
+//                      x = x + ff(rmsnorm(x))
+//   stack:  final rmsnorm, then the untied lm_head.
+//
+// T5 quirks kept on purpose: RMS norm (no mean), no 1/sqrt(d) on the scores,
+// the bucket bias computed once and reused by every layer of a stack, and a
+// gated-GELU feed-forward whose activation is `gelu_new` (tanh approximation).
+// ---------------------------------------------------------------------------
+
+@derive(Copy, Show)
+pub struct Config {
+    pub d_model: u64
+    pub d_kv: u64
+    pub d_ff: u64
+    pub num_heads: u64
+    pub num_layers: u64
+    pub vocab_size: u64
+    pub num_buckets: u64
+    pub max_distance: u64
+    pub eos_id: u64
+    pub start_id: u64
+    pub eps: f64
+}
+
+pub fn config_from_checkpoint(
+    ckpt: bloodspark.io.Checkpoint,
+) -> Config fails { bloodspark.io.MissingMeta } {
+    Config {
+        d_model: bloodspark.io.checkpoint_get_meta_u64(ckpt, "d_model")?,
+        d_kv: bloodspark.io.checkpoint_get_meta_u64(ckpt, "d_kv")?,
+        d_ff: bloodspark.io.checkpoint_get_meta_u64(ckpt, "d_ff")?,
+        num_heads: bloodspark.io.checkpoint_get_meta_u64(ckpt, "num_heads")?,
+        num_layers: bloodspark.io.checkpoint_get_meta_u64(ckpt, "num_layers")?,
+        vocab_size: bloodspark.io.checkpoint_get_meta_u64(ckpt, "vocab_size")?,
+        num_buckets: bloodspark.io.checkpoint_get_meta_u64(ckpt, "num_buckets")?,
+        max_distance: bloodspark.io.checkpoint_get_meta_u64(ckpt, "max_distance")?,
+        eos_id: bloodspark.io.checkpoint_get_meta_u64(ckpt, "eos_id")?,
+        start_id: bloodspark.io.checkpoint_get_meta_u64(ckpt, "start_id")?,
+        eps: std.f64.from_bits(bloodspark.io.checkpoint_get_meta_u64(ckpt, "eps_bits")?),
+    }
+}
+
+pub fn weights(
+    ckpt: bloodspark.io.Checkpoint,
+    name: str,
+) -> bloodspark.tensor.Tensor fails { bloodspark.io.MissingTensor } {
+    bloodspark.io.checkpoint_get_tensor(ckpt, name)?
+}
+
+// T5's RMS norm: scale by `weight`, no mean, no bias.
+pub fn norm(
+    mut pool: bloodspark.storage.StoragePool,
+    weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+    eps: f64,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.nn.InvalidNormDim,
+    bloodspark.nn.InvalidNormEps,
+    bloodspark.nn.InvalidNormShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+} {
+    let layer = bloodspark.nn.rmsnorm_from_weight(weight, eps)?
+    bloodspark.nn.rmsnorm_eval(mut pool, layer, x)?
+}
+
+pub fn linear(
+    mut pool: bloodspark.storage.StoragePool,
+    weight: bloodspark.tensor.Tensor,
+    x: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+} {
+    let layer = bloodspark.nn.linear_from_weight(weight)?
+    bloodspark.nn.linear_eval(mut pool, layer, x)?
+}
+
+pub fn embed(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    id_count: u64,
+    ids: [u64],
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.layout.RankOverflow,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+} {
+    let table = weights(ckpt, "emb")?
+    let layer = bloodspark.nn.embedding_from_weight(table)?
+    bloodspark.nn.embedding_eval(mut pool, layer, [1, id_count], ids)?
+}
+
+// The four names of one attention block, so a block can be spelled once.
+pub struct AttnWeights {
+    pub q: bloodspark.tensor.Tensor
+    pub k: bloodspark.tensor.Tensor
+    pub v: bloodspark.tensor.Tensor
+    pub o: bloodspark.tensor.Tensor
+}
+
+pub fn attention_weights(
+    ckpt: bloodspark.io.Checkpoint,
+    prefix: str,
+) -> AttnWeights fails { bloodspark.io.MissingTensor } {
+    AttnWeights {
+        q: weights(ckpt, "$prefix.q")?,
+        k: weights(ckpt, "$prefix.k")?,
+        v: weights(ckpt, "$prefix.v")?,
+        o: weights(ckpt, "$prefix.o")?,
+    }
+}
+
+pub fn encoder(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    cfg: Config,
+    ids: [u64],
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    bloodspark.nn.InvalidNormDim,
+    bloodspark.nn.InvalidNormEps,
+    bloodspark.nn.InvalidNormShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    notre_t5.ops.BiasShapeMismatch,
+} {
+    let len = ids.len()
+    let bias = notre_t5.ops.relative_position_bias(
+        mut pool,
+        weights(ckpt, "enc.rel")?,
+        len,
+        len,
+        true,
+        cfg.num_buckets,
+        cfg.max_distance,
+    )?
+    let x = embed(mut pool, ckpt, len, ids)?
+    let i: u64 = 0
+    while i < cfg.num_layers {
+        let prefix = "enc.${i}"
+        let attn = attention_weights(ckpt, prefix)?
+        let normed = norm(mut pool, weights(ckpt, "$prefix.n1")?, x, cfg.eps)?
+        let attended = notre_t5.ops.self_attention(
+            mut pool,
+            attn.q,
+            attn.k,
+            attn.v,
+            attn.o,
+            normed,
+            cfg.num_heads,
+            bias,
+            notre_t5.ops.absent(),
+        )?
+        let with_attn = bloodspark.ops.elemwise.tensor_add(mut pool, x, attended)?
+        let ff_normed = norm(mut pool, weights(ckpt, "$prefix.n2")?, with_attn, cfg.eps)?
+        let forwarded = notre_t5.ops.gated_gelu_ff(
+            mut pool,
+            weights(ckpt, "$prefix.wi0")?,
+            weights(ckpt, "$prefix.wi1")?,
+            weights(ckpt, "$prefix.wo")?,
+            ff_normed,
+        )?
+        x = bloodspark.ops.elemwise.tensor_add(mut pool, with_attn, forwarded)?
+        i += 1
+    }
+    norm(mut pool, weights(ckpt, "enc.norm")?, x, cfg.eps)?
+}
+
+pub fn decoder(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    cfg: Config,
+    encoder_out: bloodspark.tensor.Tensor,
+    ids: [u64],
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    bloodspark.nn.InvalidNormDim,
+    bloodspark.nn.InvalidNormEps,
+    bloodspark.nn.InvalidNormShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    notre_t5.ops.BiasShapeMismatch,
+} {
+    let len = ids.len()
+    let bias = notre_t5.ops.relative_position_bias(
+        mut pool,
+        weights(ckpt, "dec.rel")?,
+        len,
+        len,
+        false,
+        cfg.num_buckets,
+        cfg.max_distance,
+    )?
+    let blocked = bloodspark.ops.mask.causal_mask_f32(mut pool, len)?
+    let x = embed(mut pool, ckpt, len, ids)?
+    let i: u64 = 0
+    while i < cfg.num_layers {
+        let prefix = "dec.${i}"
+        let self_attn = attention_weights(ckpt, "$prefix.self")?
+        let cross_attn = attention_weights(ckpt, "$prefix.cross")?
+        let normed = norm(mut pool, weights(ckpt, "$prefix.n1")?, x, cfg.eps)?
+        let attended = notre_t5.ops.self_attention(
+            mut pool,
+            self_attn.q,
+            self_attn.k,
+            self_attn.v,
+            self_attn.o,
+            normed,
+            cfg.num_heads,
+            bias,
+            blocked,
+        )?
+        let with_self = bloodspark.ops.elemwise.tensor_add(mut pool, x, attended)?
+        let cross_normed = norm(mut pool, weights(ckpt, "$prefix.n2")?, with_self, cfg.eps)?
+        let crossed = notre_t5.ops.cross_attention(
+            mut pool,
+            cross_attn.q,
+            cross_attn.k,
+            cross_attn.v,
+            cross_attn.o,
+            cross_normed,
+            encoder_out,
+            cfg.num_heads,
+        )?
+        let with_cross = bloodspark.ops.elemwise.tensor_add(mut pool, with_self, crossed)?
+        let ff_normed = norm(mut pool, weights(ckpt, "$prefix.n3")?, with_cross, cfg.eps)?
+        let forwarded = notre_t5.ops.gated_gelu_ff(
+            mut pool,
+            weights(ckpt, "$prefix.wi0")?,
+            weights(ckpt, "$prefix.wi1")?,
+            weights(ckpt, "$prefix.wo")?,
+            ff_normed,
+        )?
+        x = bloodspark.ops.elemwise.tensor_add(mut pool, with_cross, forwarded)?
+        i += 1
+    }
+    norm(mut pool, weights(ckpt, "dec.norm")?, x, cfg.eps)?
+}
+
+// Untied output head, `[1, T, d_model] @ [d_model, vocab]`.
+pub fn lm_head(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    x: bloodspark.tensor.Tensor,
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+} {
+    linear(mut pool, weights(ckpt, "head")?, x)?
+}
+
+// ---------------------------------------------------------------------------
+// Stage 1b: the same decoder, one token per beam per step, over a cache.
+//
+// The full pass above rebuilds the prefix at every step: a 24-token title costs
+// the sum of 1..24 decoder passes. Here a step reads the keys and values of the
+// tokens already decoded and appends the new one, so each token is projected
+// once. The cross-attention keys and values come from the encoder output, which
+// does not change between steps, so they are projected once per message; the
+// relative position bias of a step is one row of the decoder's table, at the
+// distance the new query sits from every key.
+//
+// The two parts of the cache travel separately because only one of them changes:
+// `cross` is borrowed by every step and never rebuilt, `Cache` is the
+// self-attention of the tokens so far, `[B, H, T, D]` per layer.
+// ---------------------------------------------------------------------------
+
+pub struct Cache {
+    pub keys: Vec<bloodspark.tensor.Tensor>
+    pub values: Vec<bloodspark.tensor.Tensor>
+}
+
+// One step: the next-token logits of every beam, `[B, 1, vocab]` in beam order,
+// and the cache to carry into the next step.
+pub struct Step {
+    pub logits: bloodspark.tensor.Tensor
+    pub keys: Vec<bloodspark.tensor.Tensor>
+    pub values: Vec<bloodspark.tensor.Tensor>
+}
+
+// The cross-attention keys and values of every decoder layer, from the encoder
+// output: the same tensor for every step of a title.
+pub fn cross_cache(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    cfg: Config,
+    encoder_hidden: bloodspark.tensor.Tensor,
+) -> Vec<notre_t5.ops.Kv> fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+} {
+    let cross = Vec.with_capacity<notre_t5.ops.Kv>(cfg.num_layers)
+    let i: u64 = 0
+    while i < cfg.num_layers {
+        let prefix = "dec.${i}"
+        let weights = attention_weights(ckpt, "$prefix.cross")?
+        cross.push(notre_t5.ops.cross_kv(
+            mut pool,
+            weights.k,
+            weights.v,
+            encoder_hidden,
+            cfg.num_heads,
+        )?)
+        i += 1
+    }
+    cross
+}
+
+// An empty self-attention cache for `batch` beams: the first step has no prefix.
+pub fn cache_start(
+    mut pool: bloodspark.storage.StoragePool,
+    cfg: Config,
+    batch: u64,
+) -> Cache {
+    let keys = Vec.with_capacity<bloodspark.tensor.Tensor>(cfg.num_layers)
+    let values = Vec.with_capacity<bloodspark.tensor.Tensor>(cfg.num_layers)
+    let i: u64 = 0
+    while i < cfg.num_layers {
+        let empty = notre_t5.ops.empty_kv(mut pool, batch, cfg.num_heads, cfg.d_kv)
+        keys.push(empty.k)
+        values.push(empty.v)
+        i += 1
+    }
+    Cache { keys, values }
+}
+
+// `[B, 1, d_model]`: one id per beam.
+pub fn embed_ids(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    ids: [u64],
+) -> bloodspark.tensor.Tensor fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.layout.RankOverflow,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+} {
+    let table = weights(ckpt, "emb")?
+    let layer = bloodspark.nn.embedding_from_weight(table)?
+    bloodspark.nn.embedding_eval(mut pool, layer, [ids.len(), 1], ids)?
+}
+
+// One decoder step: `ids` holds the last token of each beam, one per beam.
+pub fn decoder_step(
+    mut pool: bloodspark.storage.StoragePool,
+    ckpt: bloodspark.io.Checkpoint,
+    cfg: Config,
+    cross: Vec<notre_t5.ops.Kv>,
+    cache: Cache,
+    ids: [u64],
+) -> Step fails {
+    bloodspark.io.MissingTensor,
+    bloodspark.nn.InvalidEmbeddingShape,
+    bloodspark.nn.EmbeddingIndexOutOfBounds,
+    bloodspark.nn.EmbeddingIndicesMismatch,
+    bloodspark.nn.InvalidFeatureDim,
+    bloodspark.nn.InvalidLinearShape,
+    bloodspark.nn.InvalidNormDim,
+    bloodspark.nn.InvalidNormEps,
+    bloodspark.nn.InvalidNormShape,
+    bloodspark.storage.InvalidStorageId,
+    bloodspark.storage.DtypeMismatch,
+    bloodspark.ops.matmul.MatmulShapeMismatch,
+    bloodspark.layout.BroadcastIncompatible,
+    bloodspark.layout.AxisOutOfBounds,
+    bloodspark.layout.RankOverflow,
+    bloodspark.layout.ShapeMismatch,
+    bloodspark.layout.InvalidPermute,
+    notre_t5.ops.BiasShapeMismatch,
+} {
+    let past = cache.keys[0].layout.shape[2]
+    let bias = notre_t5.ops.relative_position_bias_at(
+        mut pool,
+        weights(ckpt, "dec.rel")?,
+        1,
+        past + 1,
+        past,
+        false,
+        cfg.num_buckets,
+        cfg.max_distance,
+    )?
+    let x = embed_ids(mut pool, ckpt, ids)?
+    let keys = Vec.with_capacity<bloodspark.tensor.Tensor>(cfg.num_layers)
+    let values = Vec.with_capacity<bloodspark.tensor.Tensor>(cfg.num_layers)
+    let i: u64 = 0
+    while i < cfg.num_layers {
+        let prefix = "dec.${i}"
+        let self_attn = attention_weights(ckpt, "$prefix.self")?
+        let cross_attn = attention_weights(ckpt, "$prefix.cross")?
+        let normed = norm(mut pool, weights(ckpt, "$prefix.n1")?, x, cfg.eps)?
+        let attended = notre_t5.ops.self_attention_cached(
+            mut pool,
+            self_attn.q,
+            self_attn.k,
+            self_attn.v,
+            self_attn.o,
+            normed,
+            cache.keys[i],
+            cache.values[i],
+            cfg.num_heads,
+            bias,
+        )?
+        let with_self = bloodspark.ops.elemwise.tensor_add(mut pool, x, attended.y)?
+        let cross_normed = norm(mut pool, weights(ckpt, "$prefix.n2")?, with_self, cfg.eps)?
+        let crossed = notre_t5.ops.cross_attention_cached(
+            mut pool,
+            cross_attn.q,
+            cross_attn.o,
+            cross_normed,
+            cross[i].k,
+            cross[i].v,
+            cfg.num_heads,
+        )?
+        let with_cross = bloodspark.ops.elemwise.tensor_add(mut pool, with_self, crossed)?
+        let ff_normed = norm(mut pool, weights(ckpt, "$prefix.n3")?, with_cross, cfg.eps)?
+        let forwarded = notre_t5.ops.gated_gelu_ff(
+            mut pool,
+            weights(ckpt, "$prefix.wi0")?,
+            weights(ckpt, "$prefix.wi1")?,
+            weights(ckpt, "$prefix.wo")?,
+            ff_normed,
+        )?
+        x = bloodspark.ops.elemwise.tensor_add(mut pool, with_cross, forwarded)?
+        keys.push(attended.k)
+        values.push(attended.v)
+        i += 1
+    }
+    let x = norm(mut pool, weights(ckpt, "dec.norm")?, x, cfg.eps)?
+    let logits = lm_head(mut pool, ckpt, x)?
+    Step { logits, keys, values }
+}

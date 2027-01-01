@@ -1,0 +1,400 @@
+namespace notre_t5.picker
+
+// ---------------------------------------------------------------------------
+// One title among the model's beam titles, with four cheap checks; no model.
+// A port of `picker.py` of the notre-title repository, which `picker.ts` of
+// plugins/title-local also ports, so the three must agree case for case.
+//
+// A candidate passes when (1) its language, where it can be told, is the
+// message's, (2) it holds no unknown piece (`⁇`) once each broken word is
+// replaced by the matching word of the message, (3) it says no word twice and
+// (4) it fits in `titleLimit` characters, so it is not cut mid-word. The first
+// passing candidate wins; with none, the first candidate cut at the limit.
+// ---------------------------------------------------------------------------
+
+// Characters a title may hold, counted as code points like the Python original.
+pub const titleLimit: u64 = 60
+
+// What the tokenizer writes for a piece it has no entry for.
+pub const unknownPiece: str = "⁇"
+
+// Only words that tell one language from the others: `de`, `a`, `en`, `in`, `e`, `o`, `la`, `un` are left out.
+const stopWords: [str; 7] = [
+    "the and of to for with is from not when how what why which it by at this that",
+    "le les des du et pour sur dans une est pas avec qui quand comment au aux ne ce",
+    "der die das und für mit ist nicht ein eine den dem von auf wie im zu",
+    "el los las y con una es del por cómo se al",
+    "il gli per con una è non della di che come nel",
+    "os com em uma é não do da como no na",
+    "het een van op niet naar voor met dat bij te",
+]
+
+const languageCount: u64 = 7
+
+pub struct Picked {
+    pub title: str
+    // False when no candidate passed and the first one was cut at the limit.
+    pub passed: bool
+}
+
+// The four checks, each true when passed, for a title already repaired.
+@derive(Copy)
+pub struct Checks {
+    pub language: bool
+    pub known: bool
+    pub no_repeat: bool
+    pub whole: bool
+}
+
+// Python's `[^\W\d_]+`: a letter, or a numeral that is not a decimal digit, and
+// `'` or `’` between two of them. A decimal digit is asked for by code point
+// value, which covers the ASCII digits; a non-ASCII decimal digit (Arabic-Indic
+// and the like) counts as a word character here, a gap the fixture does not meet.
+priv fn is_word_char(c: std.text.Char) -> bool {
+    let point: u32 = c
+    if point >= 48 && point <= 57 {
+        return false
+    }
+    std.text.is_alphanumeric(c)
+}
+
+priv fn is_apostrophe(c: std.text.Char) -> bool {
+    let point: u32 = c
+    point == 39 || point == 8217
+}
+
+priv fn is_punctuation(c: std.text.Char) -> bool {
+    let point: u32 = c
+    point == 46 || point == 44 || point == 59 || point == 58 || point == 33 || point == 63 || point == 40 || point == 41 || point == 34
+}
+
+// The words of `text`, lowercased, as Python's `WORD.findall(text.lower())` reads them.
+pub fn words(text: str) -> Vec<str> {
+    let out = Vec.with_capacity<str>(16)
+    let lowered = std.text.lower(text)
+    let word = std.text.with_capacity(32)
+    let joined = false
+    let at: u64 = 0
+    while at < lowered.len() {
+        let decoded = std.text.decode_char(lowered, at)
+        let c = decoded.c
+        let next = at + decoded.len
+        let take = is_word_char(c) || (is_apostrophe(c) && word.len() > 0 && !joined && next < lowered.len() && is_word_char(std.text.decode_char(lowered, next).c))
+        if take {
+            word.push_char(c)
+            joined = is_apostrophe(c)
+            at = next
+        } else {
+            if word.len() > 0 {
+                out.push(word.clone())
+                std.text.clear(mut word)
+            }
+            joined = false
+            at = next
+        }
+    }
+    if word.len() > 0 {
+        out.push(word.clone())
+    }
+    out
+}
+
+// The stop word lists, flattened, with the language each belongs to.
+priv fn stop_table() -> Vec<(str, u64)> {
+    let table = Vec.with_capacity<(str, u64)>(100)
+    let i: u64 = 0
+    while i < languageCount {
+        let entries = std.text.split(stopWords[i], " ")
+        let e: u64 = 0
+        while e < entries.len() {
+            table.push((entries[e].clone(), i))
+            e += 1
+        }
+        i += 1
+    }
+    table
+}
+
+// How many stop words of each language `given` holds, in declaration order.
+pub fn scores(given: [str]) -> Vec<u64> {
+    let table = stop_table()
+    let counts = Vec.with_capacity<u64>(languageCount)
+    let i: u64 = 0
+    while i < languageCount {
+        counts.push(0)
+        i += 1
+    }
+    let w: u64 = 0
+    while w < given.len() {
+        let t: u64 = 0
+        while t < table.len() {
+            let entry = table[t]
+            if entry.0 == given[w] {
+                counts[entry.1] = counts[entry.1] + 1
+            }
+            t += 1
+        }
+        w += 1
+    }
+    counts
+}
+
+// The first language with the highest score, in declaration order, like Python's `max(d, key=d.get)`.
+priv fn best_of(counts: [u64]) -> u64 {
+    let best: u64 = 0
+    let i: u64 = 1
+    while i < counts.len() {
+        if counts[i] > counts[best] {
+            best = i
+        }
+        i += 1
+    }
+    best
+}
+
+// The language with the most stop words, or None when no language leads.
+pub fn language_of(text: str) -> Option<u64> {
+    let counts = scores(words(text).view_of())
+    let first: u64 = 0
+    let second: u64 = 0
+    let i: u64 = 0
+    while i < counts.len() {
+        if counts[i] > first {
+            second = first
+            first = counts[i]
+        } else if counts[i] > second {
+            second = counts[i]
+        }
+        i += 1
+    }
+    if first == 0 || first == second {
+        return .None
+    }
+    .Some(best_of(counts.view_of()))
+}
+
+// False only when the title clearly reads as another language than the message.
+pub fn same_language(title: str, message: str) -> bool {
+    if language_of(message) is .None {
+        return true
+    }
+    let wanted = language_of(message) ?? 0
+    let counts = scores(words(title).view_of())
+    let best = best_of(counts.view_of())
+    let best_score = counts[best]
+    !(best != wanted && best_score >= 2 && best_score > counts[wanted])
+}
+
+// Python's `str.strip('.,;:!?()"')`.
+priv fn strip_punctuation(word: str) -> str {
+    let starts = Vec.with_capacity<u64>(word.len() + 1)
+    let end: u64 = 0
+    while end < word.len() {
+        starts.push(end)
+        end += std.text.decode_char(word, end).len
+    }
+    starts.push(word.len())
+    let from: u64 = 0
+    while from + 1 < starts.len() && is_punctuation(std.text.decode_char(word, starts[from]).c) {
+        from += 1
+    }
+    let to = starts.len() - 1
+    while to > from && is_punctuation(std.text.decode_char(word, starts[to - 1]).c) {
+        to -= 1
+    }
+    word[starts[from]..starts[to]]
+}
+
+// The byte offset after `part` when it sits at `at` of `word`, ignoring case, or
+// -1. The regex the Python original builds is a run of literal parts separated
+// by `.{1,2}`, so a part is only ever matched at an offset.
+priv fn end_of_part(word: str, at: u64, part: str) -> i64 {
+    let from = at
+    let index: u64 = 0
+    while index < part.len() {
+        if from >= word.len() {
+            return -1
+        }
+        let want = std.text.decode_char(part, index)
+        let got = std.text.decode_char(word, from)
+        if std.text.lower_char(want.c) != std.text.lower_char(got.c) {
+            return -1
+        }
+        index += want.len
+        from += got.len
+    }
+    from.to_i64()
+}
+
+// `^part0 .{1,2} part1 …$` over code points: `index` parts are matched and `at`
+// is the byte offset after them. Each gap holds one or two code points, so both
+// are tried, and the last part must end the word.
+priv fn matches_parts(word: str, parts: [str], index: u64, at: u64) -> bool {
+    if index == parts.len() {
+        return at == word.len()
+    }
+    if index == 0 {
+        let end = end_of_part(word, 0, parts[0])
+        return end >= 0 && matches_parts(word, parts, 1, end.to_u64())
+    }
+    if at >= word.len() {
+        return false
+    }
+    let one = at + std.text.decode_char(word, at).len
+    let after_one = end_of_part(word, one, parts[index])
+    if after_one >= 0 && matches_parts(word, parts, index + 1, after_one.to_u64()) {
+        return true
+    }
+    if one < word.len() {
+        let two = one + std.text.decode_char(word, one).len
+        let after_two = end_of_part(word, two, parts[index])
+        if after_two >= 0 && matches_parts(word, parts, index + 1, after_two.to_u64()) {
+            return true
+        }
+    }
+    false
+}
+
+// `⁇` with the spaces around it glued to its word, like
+// `re.sub(r'(\S*)\s?⁇\s?(\S*)', …)` does: one space before and one after each
+// unknown piece goes away, and nothing else changes.
+priv fn glue(title: str) -> str {
+    let out = std.text.with_capacity(title.len())
+    let at: u64 = 0
+    while at < title.len() {
+        let decoded = std.text.decode_char(title, at)
+        let c = decoded.c
+        let next = at + decoded.len
+        if std.text.is_whitespace(c) {
+            let before = out.len() > 0 && out.ends_with(unknownPiece)
+            let after = next < title.len() && std.text.matches_at(title, next, unknownPiece)
+            if !(before || after) {
+                out.push_char(c)
+            }
+        } else {
+            out.push_char(c)
+        }
+        at = next
+    }
+    out
+}
+
+priv fn is_upper(c: std.text.Char) -> bool {
+    c != std.text.lower_char(c) && c == std.text.upper_char(c)
+}
+
+// Replaces each word holding `⁇` by the message word it matches, when exactly one word fits.
+pub fn repair(title: str, message: str) -> str {
+    let out = std.text.with_capacity(title.len() + 8)
+    let tokens = std.text.split_whitespace(glue(title))
+    let first = true
+    let t: u64 = 0
+    while t < tokens.len() {
+        let token = tokens[t]
+        if first {
+            first = false
+        } else {
+            out.push(" ")
+        }
+        if !std.text.contains(token, unknownPiece) {
+            out.push(token.clone())
+        } else {
+            let parts = std.text.split(std.text.replace(token, " ", ""), unknownPiece)
+            let hits = Vec.with_capacity<str>(2)
+            let raw = std.text.split_whitespace(message)
+            let w: u64 = 0
+            while w < raw.len() {
+                let word = strip_punctuation(raw[w])
+                if word.len() > 0 && matches_parts(word, parts.view_of(), 0, 0) && !hits.contains(word) {
+                    hits.push(word.clone())
+                }
+                w += 1
+            }
+            if hits.len() != 1 {
+                out.push(token.clone())
+            } else {
+                let word = hits[0]
+                let head = std.text.decode_char(token, 0)
+                let head_size = std.text.decode_char(word, 0).len
+                if is_upper(head.c) {
+                    out.push_char(std.text.upper_char(std.text.decode_char(word, 0).c))
+                    out.push(word[head_size..].clone())
+                } else {
+                    out.push(word.clone())
+                }
+            }
+        }
+        t += 1
+    }
+    out
+}
+
+// True when a word of three letters or more, not a stop word, comes twice.
+pub fn repeats(title: str) -> bool {
+    let table = stop_table()
+    let seen = Vec.with_capacity<str>(16)
+    let found = words(title)
+    let i: u64 = 0
+    while i < found.len() {
+        let word = found[i]
+        i += 1
+        if std.text.char_count(word) < 3 || is_stop(table.view_of(), word) {
+            continue
+        }
+        if seen.contains(word.clone()) {
+            return true
+        }
+        seen.push(word.clone())
+    }
+    false
+}
+
+priv fn is_stop(table: [(str, u64)], word: str) -> bool {
+    let i: u64 = 0
+    while i < table.len() {
+        if table[i].0 == word {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+// The four checks, each true when passed, for a title already repaired.
+pub fn checks(title: str, message: str) -> Checks {
+    Checks {
+        language: same_language(title, message),
+        known: !std.text.contains(title, unknownPiece),
+        no_repeat: !repeats(title),
+        whole: std.text.char_count(title) <= titleLimit,
+    }
+}
+
+// The first candidate that passes every check, repaired; else the first one cut at the limit.
+pub fn pick(candidates: Vec<str>, message: str) -> Picked {
+    let i: u64 = 0
+    while i < candidates.len() {
+        let title = repair(candidates[i].clone().trim(), message)
+        let result = checks(title.clone(), message)
+        if result.language && result.known && result.no_repeat && result.whole {
+            return Picked { title, passed: true }
+        }
+        i += 1
+    }
+    let first = if candidates.len() > 0 { candidates[0].clone().trim() } else { "" }
+    Picked { title: cut(first, titleLimit), passed: false }
+}
+
+// The first `limit` code points of `title`.
+pub fn cut(title: str, limit: u64) -> str {
+    let out = std.text.with_capacity(title.len())
+    let at: u64 = 0
+    let taken: u64 = 0
+    while at < title.len() && taken < limit {
+        let size = std.text.decode_char(title, at).len
+        out.push(title[at..at + size].clone())
+        at += size
+        taken += 1
+    }
+    out
+}
